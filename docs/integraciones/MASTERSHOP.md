@@ -205,7 +205,34 @@ Diseño acordado:
 alteraría el fee del 5 % y el margen. Los eventos quedan con `processed_at` en
 null, listos para reprocesar contra un payload real.
 
-## 8. Plan de conexión y bloqueadores
+## 8. Modelo de integración: proveedor con muchos dropshippers
+
+Naty Okis es **proveedor**; sus pedidos los generan cientos de dropshippers, cada
+uno con su propia cuenta. Suscribir un webhook por dropshipper **no es viable**:
+no se conocen de antemano, cambian a diario y crecería sin control.
+
+Lo que sostiene el diseño:
+
+- Un **único webhook en el negocio del proveedor** (dueño de la API Key) debe
+  recibir todos los pedidos que entran a ese negocio. Su documentación lo dice:
+  la suscripción cubre todos los productos del negocio, no un dropshipper.
+- Si esa emisión no ocurre, el problema es de su plataforma y se resuelve con
+  soporte, no multiplicando suscripciones.
+
+### Vías, con trade-offs
+
+| Vía                                                      | Latencia      | Depende de dropshippers | Bloqueo actual                          |
+| -------------------------------------------------------- | ------------- | ----------------------- | --------------------------------------- |
+| Webhook del proveedor                                    | Segundos      | No                      | No llega ningún evento (a diagnosticar) |
+| Pull `POST /api/orders/list` con `startDate` incremental | 1–5 min       | No                      | **403 del edge a esta IP**              |
+| Integración oficial / partner con MasterShop             | Según acuerdo | No                      | Requiere gestión comercial              |
+
+**Decisión:** el _pull_ incremental es la columna vertebral (una sola llave, sin
+importar cuántos dropshippers haya) y el webhook es el acelerador en tiempo
+real. Para el _pull_ hace falta que MasterShop habilite la IP del VPS o salir
+por un proxy con IP colombiana. No se implementa nada hasta resolver el `403`.
+
+## 9. Plan de conexión y bloqueadores
 
 1. **Suscripciones desde el panel de MasterShop** (Configuraciones →
    Herramientas → Webhooks): una por evento, con la URL del receptor. No
