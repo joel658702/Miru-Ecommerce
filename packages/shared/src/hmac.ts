@@ -57,3 +57,39 @@ export function isTimestampFresh(
 
   return Math.abs(nowSeconds - seconds) <= TIMESTAMP_WINDOW_SECONDS;
 }
+
+/**
+ * Token de la URL de un webhook que NO firma sus peticiones (MasterShop).
+ *
+ * La plataforma no envía HMAC: la única prueba de origen es una URL
+ * inforjable. El token deriva del secreto del servidor y del `connection_id`,
+ * así que no hay que guardarlo en la base ni puede fabricarlo un tercero.
+ */
+const CONNECTION_TOKEN_PREFIX = "miru.connection.v1";
+const CONNECTION_TOKEN_LENGTH = 32;
+
+export function connectionToken(connectionId: string, secret: string): string {
+  return createHmac("sha256", secret)
+    .update(`${CONNECTION_TOKEN_PREFIX}:${connectionId}`)
+    .digest("hex")
+    .slice(0, CONNECTION_TOKEN_LENGTH);
+}
+
+/** Compara el token recibido en tiempo constante. */
+export function verifyConnectionToken(
+  connectionId: string,
+  secret: string,
+  token: string | null | undefined,
+): boolean {
+  if (typeof token !== "string" || token.length !== CONNECTION_TOKEN_LENGTH) {
+    return false;
+  }
+  if (!/^[0-9a-f]+$/.test(token)) {
+    return false;
+  }
+
+  const provided = Buffer.from(token, "utf8");
+  const expected = Buffer.from(connectionToken(connectionId, secret), "utf8");
+
+  return provided.length === expected.length && timingSafeEqual(provided, expected);
+}

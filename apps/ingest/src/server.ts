@@ -34,6 +34,29 @@ async function findConnection(
   return data === null ? null : { id: data.id, tenantId: data.tenant_id };
 }
 
+/**
+ * MasterShop no firma sus webhooks: la URL con token es el único control. Por
+ * eso esta ruta solo resuelve conexiones de esa plataforma y activas; una
+ * conexión de Dropi o Effi no se puede usar por aquí.
+ */
+async function findMasterShopConnection(
+  connectionId: string,
+): Promise<{ id: string; tenantId: string } | null> {
+  const { data, error } = await supabase
+    .from("connections")
+    .select("id, tenant_id")
+    .eq("id", connectionId)
+    .eq("plataforma", "MasterShop")
+    .eq("estado", "activa")
+    .maybeSingle<{ id: string; tenant_id: string }>();
+
+  if (error !== null) {
+    throw error;
+  }
+
+  return data === null ? null : { id: data.id, tenantId: data.tenant_id };
+}
+
 async function storeEvent(
   event: PersistedEvent,
 ): Promise<{ status: "stored" | "duplicate"; id: string }> {
@@ -97,6 +120,7 @@ const app = buildServer({
   secret: config.hmacSecret,
   logger: true,
   findConnection,
+  findMasterShopConnection,
   storeEvent,
   enqueue,
 });

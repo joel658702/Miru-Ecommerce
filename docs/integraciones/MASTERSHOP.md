@@ -14,11 +14,16 @@ cabecera **`ms-api-key`**.
 | ----------------------------------- | ------------------------------------------------------- |
 | API de MasterShop alcanzable        | Sí: `GET /api/orders` sin key responde `403` en el edge |
 | `ms-api-key` del negocio en el VPS  | **No configurada** (`MS_API_KEY` ausente)               |
-| Receptor `/webhooks/mastershop/...` | **No implementado**: producción responde `404`          |
+| Receptor `/webhooks/mastershop/...` | **Implementado y desplegado** el 26-nov-2026            |
 | Muestra de pedido real              | **Pendiente**: la forma completa no está documentada    |
 
-Sin la API Key no se pueden crear suscripciones ni leer un pedido de ejemplo, y
-sin ese pedido no se puede mapear sin inventar campos (ver §7).
+El receptor ya guarda el crudo de cada notificación real; la primera que llegue
+sustituye a la muestra que falta. La API Key solo hace falta para el _pull_ de
+respaldo y para la sincronización inicial.
+
+Sin la API Key no se puede leer un pedido de ejemplo ni hacer el _pull_ de
+respaldo; las suscripciones sí se pueden crear desde el panel de MasterShop
+pegando la URL (ver §8).
 
 ## 2. Autenticación
 
@@ -165,30 +170,33 @@ https://api.miruecommerce.pro/webhooks/mastershop/<connection_id>?token=<token>
 
 Diseño acordado:
 
-- `token` = HMAC truncado del `connection_id` con el secreto del servidor. La
-  notificación **no trae firma**: la URL es el único secreto, no se publica ni
-  se registra en logs.
-- Guardar el evento **crudo** antes de procesar; ACK `200` rápido y trabajo
-  pesado en el worker.
-- Idempotencia por `id_order + id_status + date_update_order` (unique de
-  `webhook_events` por `connection_id, external_event_id`).
+- `token` = HMAC-SHA256 truncado a 128 bits de `miru.connection.v1:<connection_id>`
+  con el secreto del servidor, comparado en tiempo constante. La notificación
+  **no trae firma**: la URL es el único secreto, no se publica ni se registra en
+  logs.
+- La ruta solo resuelve conexiones con `plataforma = 'MasterShop'` y
+  `estado = 'activa'`; una conexión de Dropi o Effi no sirve por aquí.
+- Guarda el evento **crudo** antes de responder; ACK medido en producción:
+  250–390 ms con conexión caliente (el primer hit paga TLS).
+- Idempotencia por `id_order:id_status:date_update_order`; si la fecha no es
+  legible se usa el hash del cuerpo, para no colapsar notificaciones distintas.
 - Tolerar duplicados, desorden y campos nuevos: el emisor no documenta
   reintentos, timeout ni orden.
 
-**Pendiente de implementar** (no se escribe a ciegas): la traducción de
-`order_Items`, `order_transaction` y `customer` al contrato Miru v1. El worker
-exige `unit_cost_cents` y `gateway_fee_cents`, que **no** aparecen en la
-documentación; inventarlos alteraría el fee del 5 % y el margen. Hace falta un
-pedido real de esta cuenta (`GET /api/orders`) para fijar el mapeo campo por
-campo.
+**Estado:** el receptor persiste y responde, pero **no encola**. El mapeo a
+`order.upserted` sigue pendiente: el worker exige `unit_cost_cents` y
+`gateway_fee_cents`, que **no** aparecen en la documentación, e inventarlos
+alteraría el fee del 5 % y el margen. Los eventos quedan con `processed_at` en
+null, listos para reprocesar contra un payload real.
 
 ## 8. Plan de conexión y bloqueadores
 
-1. **API Key** del negocio (MasterShop → Configuraciones → API) → `MS_API_KEY`
-   solo en `.env` del servidor. **Bloqueado: falta la llave.**
-2. Leer un pedido real y congelar el mapeo. **Bloqueado por 1.**
-3. Implementar el receptor `mastershop` (token, crudo, idempotencia, mapeo,
-   encolado) y sus pruebas.
-4. Suscribir eventos con `scripts/mastershop-subscribe.mjs` (guarda los
-   `idProductWebhook`).
-5. Prueba punta a punta con un pedido de prueba y verificación en el panel.
+1. **Suscripciones desde el panel de MasterShop** (Configuraciones →
+   Herramientas → Webhooks): una por evento, con la URL del receptor. No
+   requiere API Key. **Hecho el receptor; falta pegarlas.**
+2. **API Key** del negocio (MasterShop → Configuraciones → API) → `MS_API_KEY`
+   solo en `.env` del servidor. **Bloqueado: falta la llave.** Se usa para leer
+   un pedido real y para el _pull_ de respaldo.
+3. Implementar el mapeo `mastershop → order.upserted` con el primer payload
+   real y encolar desde el receptor.
+4. Prueba punta a punta con un pedido de prueba y verificación en el panel.
