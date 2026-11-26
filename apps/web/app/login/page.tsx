@@ -279,6 +279,15 @@ export default function LoginPage() {
                   </p>
                 </div>
               )}
+
+              {configured && (
+                <p className="text-[11px] text-center text-[var(--color-neutral-500)]">
+                  ¿No tienes cuenta?{" "}
+                  <Link href="/registro" className="font-semibold text-[var(--color-primary)]">
+                    Regístrate
+                  </Link>
+                </p>
+              )}
             </div>
           </form>
 

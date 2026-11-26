@@ -14,6 +14,7 @@ import { computeChart, computeFinance, computeShare, computeTotals } from "./agg
 import type { OrderFacts } from "./aggregate";
 import { periodStartIso } from "./period";
 import { classifyRotation } from "./rotation";
+import { buildWebhookUrl } from "./webhook-url";
 
 export interface DataContext {
   /** Cliente con la sesión del operador: todo pasa por RLS. */
@@ -420,20 +421,22 @@ export async function loadConnections(ctx: DataContext): Promise<ConnectionRecor
   const eventosHoy = await countEventsToday(ctx);
 
   const baseUrl = process.env.NEXT_PUBLIC_INGEST_URL ?? "";
-  const webhookUrl = (connectionId: string) =>
-    baseUrl === ""
-      ? `/webhooks/miru/v1/${connectionId}`
-      : `${baseUrl.replace(/\/$/, "")}/webhooks/miru/v1/${connectionId}`;
+  const secret = process.env.MIRU_WEBHOOK_HMAC_SECRET ?? "";
 
-  return rows.map((row) => ({
-    id: row.id,
-    plataforma: row.plataforma,
-    estado: row.estado,
-    ultimoEvento: formatRelative(row.ultimo_evento_at),
-    eventosHoy: eventosHoy.get(row.id) ?? 0,
-    webhookUrl: webhookUrl(row.id),
-    versionContrato: row.version_contrato,
-  }));
+  return rows.map((row) => {
+    const endpoint = buildWebhookUrl(row.plataforma, row.id, { baseUrl, secret });
+
+    return {
+      id: row.id,
+      plataforma: row.plataforma,
+      estado: row.estado,
+      ultimoEvento: formatRelative(row.ultimo_evento_at),
+      eventosHoy: eventosHoy.get(row.id) ?? 0,
+      webhookUrl: endpoint.url,
+      hasToken: endpoint.hasToken,
+      versionContrato: row.version_contrato,
+    };
+  });
 }
 
 /**

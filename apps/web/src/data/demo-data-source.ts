@@ -426,6 +426,7 @@ export const DEMO_CONNECTIONS: ConnectionRecord[] = [
     ultimoEvento: "Hace 4 minutos",
     eventosHoy: 142,
     webhookUrl: "https://api.miru.local/webhooks/dropi",
+    hasToken: false,
     versionContrato: "v1.0",
   },
   {
@@ -435,6 +436,7 @@ export const DEMO_CONNECTIONS: ConnectionRecord[] = [
     ultimoEvento: "Hace 12 minutos",
     eventosHoy: 89,
     webhookUrl: "https://api.miru.local/webhooks/mastershop",
+    hasToken: false,
     versionContrato: "v1.0",
   },
   {
@@ -444,6 +446,7 @@ export const DEMO_CONNECTIONS: ConnectionRecord[] = [
     ultimoEvento: "Hace 18 minutos",
     eventosHoy: 64,
     webhookUrl: "https://api.miru.local/webhooks/effi",
+    hasToken: false,
     versionContrato: "v1.0",
   },
 ];

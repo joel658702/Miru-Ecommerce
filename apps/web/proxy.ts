@@ -4,7 +4,7 @@ import { createServerClient } from "@supabase/ssr";
 import { SUPABASE_ANON_KEY, SUPABASE_URL, isSupabaseConfigured } from "./src/lib/supabase/env";
 
 /** Rutas que no exigen sesión (el resto del panel redirige a /login). */
-const PUBLIC_PATHS = new Set(["/login"]);
+const PUBLIC_PATHS = new Set(["/login", "/registro"]);
 /** La API responde 401 por sí misma: no se redirige a HTML. */
 const API_PREFIX = "/api/";
 

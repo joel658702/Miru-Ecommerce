@@ -132,6 +132,8 @@ export interface ConnectionRecord {
   ultimoEvento: string;
   eventosHoy: number;
   webhookUrl: string;
+  /** `false` cuando la URL no lleva token (falta el secreto en el servidor). */
+  hasToken: boolean;
   versionContrato: string;
 }
 
