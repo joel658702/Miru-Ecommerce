@@ -1,33 +1,41 @@
 # Integración MasterShop
 
-Fuente: **Mastershop Public API** (Postman, 19-nov-2026).
-Base: `https://prod.api.mastershop.com` · Auth: cabecera **`ms-api-key`**.
+Fuente: **Mastershop Public API** (Postman), commit `228af8e` del `public.json`.
+Verificado el **26-nov-2026**. Base: `https://prod.api.mastershop.com` · Auth:
+cabecera **`ms-api-key`**.
 
-## Cómo funciona (diferencia clave con Miru v1)
+> Lo que sigue separa dos cosas: lo que la **API garantiza** (rutas, cuerpos,
+> errores) y lo que la plataforma **envía hoy** en las notificaciones, que su
+> propio catálogo declara **no contractual** y puede cambiar sin aviso.
 
-MasterShop **no envía** el contrato Miru v1:
+## 1. Estado real de la conexión
 
-- No hay firma HMAC ni secreto compartido; la única protección es una **URL
-  difícil de adivinar**.
-- Su notificación trae su propio sobre: `{ eventName, body: { ...pedido..., id_status } }`.
-- No está especificado el reintento, el timeout ni el orden de entrega → el
-  receptor debe ser **idempotente** y tolerar duplicados y desorden.
+| Comprobación                        | Resultado                                               |
+| ----------------------------------- | ------------------------------------------------------- |
+| API de MasterShop alcanzable        | Sí: `GET /api/orders` sin key responde `403` en el edge |
+| `ms-api-key` del negocio en el VPS  | **No configurada** (`MS_API_KEY` ausente)               |
+| Receptor `/webhooks/mastershop/...` | **No implementado**: producción responde `404`          |
+| Muestra de pedido real              | **Pendiente**: la forma completa no está documentada    |
 
-Por eso Miru necesita un **receptor dedicado** (`/webhooks/mastershop/...`) que
-valide la URL secreta, guarde el evento crudo y lo traduzca al modelo interno.
+Sin la API Key no se pueden crear suscripciones ni leer un pedido de ejemplo, y
+sin ese pedido no se puede mapear sin inventar campos (ver §7).
 
-## Suscripciones (idWebhook)
+## 2. Autenticación
 
-| idWebhook    | Evento                                | ¿Suscribir?                      |
-| ------------ | ------------------------------------- | -------------------------------- |
-| 15           | Pedido creado                         | Sí                               |
-| 16           | Cambio de estado del pedido           | Sí                               |
-| 17           | Cambio de estado de la transportadora | Sí                               |
-| 18           | Pedido entregado                      | Sí                               |
-| 27           | Pedido con novedad                    | Sí                               |
-| 19–26, 28–37 | Estados específicos                   | Solo si se necesita granularidad |
+- Toda operación lleva `ms-api-key`. El **edge** valida la llave, resuelve
+  usuario y negocio, e inyecta el contexto; el servicio nunca ve la petición si
+  la llave falta, está inactiva o no tiene permiso.
+- El alcance sale siempre de la llave: un id de otro negocio se ignora o se
+  rechaza. El cuerpo nunca lleva `idBussiness` ni `idUser`.
+- Errores: `401` API Key requerida/no válida, `403` sin permiso, `429`
+  `{ "error": "Demasiadas solicitudes, intenta de nuevo más tarde" }`.
+- El cupo y la ventana del límite son configurables: se leen de las cabeceras
+  de cada respuesta, no se asumen.
 
-La suscripción se crea con `POST /api/webhooks`:
+## 3. Suscripciones de webhook
+
+`POST /api/webhooks` crea **una suscripción por evento y URL**; cubre todos los
+productos del negocio:
 
 ```json
 {
@@ -39,60 +47,148 @@ La suscripción se crea con `POST /api/webhooks`:
 }
 ```
 
-Devuelve `productWebhook.idProductWebhook`; **guardarlo**, porque no hay endpoint
-para listar suscripciones y sin ese id no se pueden desactivar con `PUT`.
+- `idProduct` es obligatorio por compatibilidad (admite `null`) y se ignora.
+- `name` y `webhookName`: **solo letras y espacios**.
+- Es idempotente: la misma URL + misma llave + mismo evento devuelve la misma
+  suscripción, activada.
+- Responde `productWebhook.idProductWebhook`. **No existe ningún endpoint para
+  listar suscripciones**: ese id no se recupera. Se guarda en
+  `var/mastershop-webhooks.json` (gitignored, modo 600) con
+  `scripts/mastershop-subscribe.mjs`.
+- `PUT /api/webhooks` solo cambia `isEnable` (`0|1|true|false`) y recibe
+  `idProductWebhook` + `idProduct` (ignorado). Si el id no existe o es de otro
+  negocio responde `200` con lista vacía, no `404`.
 
-## Estados de MasterShop → Miru
+### Eventos (`idWebhook`) aceptados
 
-| `id_status` | MasterShop                  | Estado Miru   |
-| ----------- | --------------------------- | ------------- |
-| 1           | Por Confirmar               | `pendiente`   |
-| 2           | Pendiente                   | `confirmado`  |
-| 3           | Por Alistar (guía generada) | `confirmado`  |
-| 4           | Por Recolectar              | `confirmado`  |
-| 5           | Recolectada                 | `en_transito` |
-| 6           | En tránsito                 | `en_transito` |
-| 8           | Entregada                   | `entregado`   |
-| 9           | Cancelada                   | `cancelado`   |
-| 10          | Devuelta                    | `devuelto`    |
-| 11          | Reclamaciones               | `novedad`     |
+| id    | Evento                                     | Familia                   |
+| ----- | ------------------------------------------ | ------------------------- |
+| 15    | Pedido creado                              | General                   |
+| 16    | Cambio de estado del pedido                | General                   |
+| 17    | Cambio de estado de la transportadora      | General                   |
+| 18    | Pedido entregado                           | General                   |
+| 19    | Pedido por alistar                         | General                   |
+| 20    | Pedido pendiente                           | —                         |
+| 21    | Pedido por recolectar                      | Específico transportadora |
+| 22    | Pedido recolectado                         | Específico transportadora |
+| 23    | Pedido en tránsito                         | Específico transportadora |
+| 25    | Pedido en reparto                          | Específico transportadora |
+| 26    | Pedido en oficina                          | Específico transportadora |
+| 27    | Pedido con novedad                         | Específico transportadora |
+| 28–37 | Variantes contra entrega / pago anticipado | —                         |
 
-Los eventos de transportadora llegan **siempre con `id_status = 6`**; se
-distinguen por `carrier_status_info.carrier_status`:
+Un `idWebhook` fuera de la lista se rechaza con `400`. Los **generales**
+entregan todos los cambios posteriores al estado `2` (llegan transiciones que
+quizá no interesen); los **específicos** solo el estado que nombran. Miru se
+suscribe a `15, 16, 17, 18, 27`.
 
-| `carrier_status`                         | Estado Miru   |
-| ---------------------------------------- | ------------- |
-| `Pedido en reparto`                      | `en_transito` |
-| `Pedido en oficina de la transportadora` | `en_transito` |
-| `Pedido con Novedad`                     | `novedad`     |
+## 4. Contenido de la notificación
 
-## Datos del pedido (documentados)
+Sobre observado el 2026-10-02: `{ "eventName": string, "body": { ...pedido } }`.
 
-- `body.id_order` (número interno) y `body.external_order_id`.
-- `body.date_update_order` → `external_updated_at`.
-- `body.order_transaction.total` (número, **pesos**) → centavos.
-- `body.order_Items` → ítems (precio, cantidad, sku/producto).
-- `body.customer`, `body.shipping_address`.
-- `body.order_logistics` (guía, transportadora) en el evento de alistar.
-- `body.carrier_novelty` en «Pedido con Novedad».
+```
+eventName (string)
+body
+├─ id_status (number)
+├─ carrier_status_info (object — eventos de transportadora)
+│  ├─ id_carrier_status_update (number)   ← varía por transportadora
+│  ├─ carrier_status (string)             ← campo por el que se ramifica
+│  └─ carrier_status_code (string)
+├─ carrier_novelty (object — «Pedido con Novedad»)
+│  ├─ noveltyCode (string) · description (string) · note (string | null)
+└─ order_logistics (object — «Pedido Por Alistar», estado 3)
+   ├─ carrier_name · shipping_rate · shipping_label · url_tracking
+   └─ carrier_tracking_code
+```
 
-> La forma completa del pedido **no está documentada**. Antes de mapear hay que
-> ver un pedido real (GET /api/orders) y validar campo por campo.
+`body` trae además `id_order`, `id_Bussiness` (escrito así), `customer`,
+`shipping_address`, `billing_address`, `order_transaction`, `order_Items`,
+`external_order_id`, `date_created_order` y `date_update_order`, entre otros.
+**La forma completa no está documentada**: hay que verla en un pedido real.
 
-## Plan de conexión
+### Trampa: los eventos de transportadora llegan siempre con `id_status = 6`
 
-1. **API Key** del negocio (MasterShop → Configuraciones → API), se guarda solo
-   en el servidor.
-2. Con la key: `GET /api/orders?` para obtener un pedido real y confirmar campos.
-3. Implementar el receptor `mastershop` (validación de token, idempotencia por
-   `id_order + id_status + date_update_order`, mapeo y encolado).
-4. Suscribir los eventos con `scripts/mastershop-subscribe.mjs`.
-5. Prueba: crear un pedido de prueba en MasterShop y verlo en el panel.
+| Evento             | `body.id_status` | `carrier_status_info.carrier_status`     |
+| ------------------ | ---------------- | ---------------------------------------- |
+| Pedido En Reparto  | 6                | `Pedido en reparto`                      |
+| Pedido En Oficina  | 6                | `Pedido en oficina de la transportadora` |
+| Pedido con Novedad | 6                | `Pedido con Novedad`                     |
 
-## Seguridad
+Filtrar solo por `id_status` deja los tres indistinguibles.
 
-- URL con `connection_id` + `token` (HMAC truncado del id con el secreto del
-  servidor): aunque no haya firma, un tercero no puede fabricar la URL.
-- Guardar el crudo antes de procesar y descartar payloads que no cumplan el
-  sobre mínimo (`eventName`, `body.id_status`, `body.id_order`).
-- No publicar la URL del webhook.
+## 5. Estados MasterShop → Miru
+
+| `id_status` | MasterShop     | Estado Miru   |
+| ----------- | -------------- | ------------- |
+| 1           | Por Confirmar  | `pendiente`   |
+| 2           | Pendiente      | `confirmado`  |
+| 3           | Por Alistar    | `confirmado`  |
+| 4           | Por Recolectar | `confirmado`  |
+| 5           | Recolectada    | `en_transito` |
+| 6           | En tránsito    | `en_transito` |
+| 8           | Entregada      | `entregado`   |
+| 9           | Cancelada      | `cancelado`   |
+| 10          | Devuelta       | `devuelto`    |
+| 11          | Reclamaciones  | `novedad`     |
+
+No existe el identificador `7`. El estado `3` es el que indica guía generada.
+
+## 6. Endpoints de pedidos: lo que no es obvio
+
+- **Detalle**: no hay `GET /api/orders/{id}`. Se consulta `GET /api/orders` con
+  uno de `idOrder`, `externalOrderId` o `carrierTrackingCode`; sin ninguno,
+  `400`. Responde también `404` cuando el pedido no es visible para el negocio.
+- **Listado**: `POST /api/orders/list?page=&limit=`. Sin **ningún** filtro la
+  respuesta se limita a los **últimos 7 días**, sin aviso ni campo que lo
+  indique. Basta un filtro cualquiera (p. ej. `startDate`) para recorrer todo el
+  histórico; se pagina hasta recibir una página vacía.
+- `limit > 50` **se recorta a 50 en silencio**: no se puede usar «menos
+  resultados que el limit» como fin de paginación.
+- **Identificador externo**: al crear (`id_order`) admite letras, números, `-` y
+  `_`; `GET /api/orders` rechaza `_` con `400`; el filtro del listado lo admite.
+  Usar solo letras, números y guiones.
+- **Crear** (`POST /api/orders`): tres invariantes que el esquema no expresa y
+  que responden `400`:
+  1. `order_transaction.total` = Σ(`price × quantity`) + Σ(`additional_charge.value`),
+     con igualdad exacta y aritmética decimal.
+  2. `currency` debe ser legal en el país de la dirección.
+  3. `documentNumber` y `documentType` van los dos o ninguno.
+- **Actualizar** (`PUT /api/orders/{idOrder}`): solo estados `1` y `2` (si no,
+  `409`); transiciones `1→2`, `1→9`, `2→9`; cancelar es exactamente
+  `{ "idStatus": 9 }`; una dirección se reemplaza entera o no viaja.
+
+## 7. Receptor del lado de Miru
+
+```
+https://api.miruecommerce.pro/webhooks/mastershop/<connection_id>?token=<token>
+```
+
+Diseño acordado:
+
+- `token` = HMAC truncado del `connection_id` con el secreto del servidor. La
+  notificación **no trae firma**: la URL es el único secreto, no se publica ni
+  se registra en logs.
+- Guardar el evento **crudo** antes de procesar; ACK `200` rápido y trabajo
+  pesado en el worker.
+- Idempotencia por `id_order + id_status + date_update_order` (unique de
+  `webhook_events` por `connection_id, external_event_id`).
+- Tolerar duplicados, desorden y campos nuevos: el emisor no documenta
+  reintentos, timeout ni orden.
+
+**Pendiente de implementar** (no se escribe a ciegas): la traducción de
+`order_Items`, `order_transaction` y `customer` al contrato Miru v1. El worker
+exige `unit_cost_cents` y `gateway_fee_cents`, que **no** aparecen en la
+documentación; inventarlos alteraría el fee del 5 % y el margen. Hace falta un
+pedido real de esta cuenta (`GET /api/orders`) para fijar el mapeo campo por
+campo.
+
+## 8. Plan de conexión y bloqueadores
+
+1. **API Key** del negocio (MasterShop → Configuraciones → API) → `MS_API_KEY`
+   solo en `.env` del servidor. **Bloqueado: falta la llave.**
+2. Leer un pedido real y congelar el mapeo. **Bloqueado por 1.**
+3. Implementar el receptor `mastershop` (token, crudo, idempotencia, mapeo,
+   encolado) y sus pruebas.
+4. Suscribir eventos con `scripts/mastershop-subscribe.mjs` (guarda los
+   `idProductWebhook`).
+5. Prueba punta a punta con un pedido de prueba y verificación en el panel.
