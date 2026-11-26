@@ -77,7 +77,45 @@ E-01. Ningún agente lo reescribe.
 **aprobó** el mismo día. El fee por ítem es 5 % redondeado al centavo más cercano (mitad hacia
 arriba). Detalle en [`ESTADO.md`](ESTADO.md#3-esquema-de-base-de-datos).
 
-## 9. Estado actual de la WebApp (demo)
+## 9. Multi-tenant: alta de proveedores
+
+**Modelo:** un proveedor que se inscribe (Naty Okis hoy; mañana otro en
+MasterShop, Dropi o Effi) es **un tenant**. Cada tenant tiene su propia interfaz,
+sus pedidos y sus conexiones; no se comparte nada entre tenants.
+
+Lo que ya soporta el esquema aprobado:
+
+- `tenants` + `tenant_members` (`owner`/`operador`) definen la pertenencia.
+- `connections` tiene `unique (tenant_id, plataforma)`: un tenant puede tener
+  MasterShop y Dropi a la vez, pero una sola conexión por plataforma.
+- RLS en todas las tablas: cada usuario solo ve su tenant.
+- El `connection_id` es por conexión, y el token de la URL del webhook se deriva
+  de ese id con el secreto del servidor. **No se comparte entre tenants.**
+
+Lo que falta para que sea operativo:
+
+1. **Alta desde la WebApp.** `/conexiones` hoy es solo lectura sobre datos de
+   demo. Falta el flujo que crea tenant + miembro + conexión y muestra la URL
+   con su token.
+2. **Credencial por conexión.** El esquema no tiene dónde guardar la API Key de
+   cada proveedor. Sin eso no hay _pull_ multi-tenant: solo webhooks (que no
+   necesitan llave, solo la URL).
+3. **Onboarding.** Quien se inscribe debe poder conectar su cuenta solo, sin que
+   el dueño de Miru toque el servidor.
+
+### Decisión pendiente: dónde vive la API Key de cada conexión
+
+| Opción                                                               | Ventaja                                      | Coste                             |
+| -------------------------------------------------------------------- | -------------------------------------------- | --------------------------------- |
+| Columna cifrada en `connections` (AES-256-GCM, clave en el servidor) | Una fila, lectura directa, RLS sin políticas | Migración; rotación manual        |
+| Tabla `connection_credentials` separada                              | Aísla el secreto de la fila de conexión      | Migración; un join                |
+| Supabase Vault (pgsodium)                                            | Cifrado gestionado por la plataforma         | Depende de la extensión y su plan |
+
+Ninguna se implementa sin aprobación y migración pegada por el humano. La
+recomendación es la **columna cifrada**: menos superficie y el mismo aislamiento
+por RLS (tabla sin políticas, solo `service_role`).
+
+## 10. Estado actual de la WebApp (demo)
 
 Registro de avance por fases: [`ESTADO.md`](ESTADO.md).
 
