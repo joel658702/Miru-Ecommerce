@@ -10,20 +10,19 @@ cabecera **`ms-api-key`**.
 
 ## 1. Estado real de la conexión
 
-| Comprobación                        | Resultado                                               |
-| ----------------------------------- | ------------------------------------------------------- |
-| API de MasterShop alcanzable        | Sí: `GET /api/orders` sin key responde `403` en el edge |
-| `ms-api-key` del negocio en el VPS  | **No configurada** (`MS_API_KEY` ausente)               |
-| Receptor `/webhooks/mastershop/...` | **Implementado y desplegado** el 26-nov-2026            |
-| Muestra de pedido real              | **Pendiente**: la forma completa no está documentada    |
+| Comprobación                        | Resultado                                                  |
+| ----------------------------------- | ---------------------------------------------------------- |
+| API de MasterShop alcanzable        | **No desde este VPS**: todas las rutas dan `403` (WAF)     |
+| `ms-api-key` del negocio en el VPS  | **Configurada** (50 caracteres), inservible por el bloqueo |
+| Receptor `/webhooks/mastershop/...` | **Implementado y desplegado** el 26-nov-2026               |
+| Muestra de pedido real              | **Pendiente**: llegará por webhook, no por la API          |
 
-El receptor ya guarda el crudo de cada notificación real; la primera que llegue
-sustituye a la muestra que falta. La API Key solo hace falta para el _pull_ de
-respaldo y para la sincronización inicial.
+El receptor guarda el crudo de cada notificación real; la primera que llegue da
+la forma del pedido que la API no puede entregar desde aquí.
 
-Sin la API Key no se puede leer un pedido de ejemplo ni hacer el _pull_ de
-respaldo; las suscripciones sí se pueden crear desde el panel de MasterShop
-pegando la URL (ver §8).
+La llave está guardada, pero desde este servidor no sirve: el edge rechaza
+cualquier petición (§2). Las suscripciones se crean desde el panel de MasterShop
+pegando la URL.
 
 ## 2. Autenticación
 
@@ -36,6 +35,23 @@ pegando la URL (ver §8).
   `{ "error": "Demasiadas solicitudes, intenta de nuevo más tarde" }`.
 - El cupo y la ventana del límite son configurables: se leen de las cabeceras
   de cada respuesta, no se asumen.
+
+### El edge bloquea a este VPS (verificado 26-nov-2026)
+
+Desde `86.48.30.152` **todas** las rutas de `prod.api.mastershop.com`
+responden `403 {"message":"Forbidden"}` con `x-amzn-errortype:
+ForbiddenException`, incluida la raíz y rutas que no existen. Ocurre con y sin
+`ms-api-key`, y con User-Agent de navegador. No es un problema de la llave: es
+un bloqueo de AWS API Gateway/WAF contra la IP del servidor (VPS en EE. UU.).
+
+Consecuencias:
+
+- El **pull** (`GET/POST /api/orders*`), la creación de pedidos y la
+  suscripción por API **no son viables desde este VPS**.
+- Los **webhooks entrantes siguen funcionando**: es MasterShop quien llama a
+  Miru, no al revés. Por eso el webhook es el camino principal, no el respaldo.
+- Si más adelante hace falta el pull: pedir a MasterShop que permita la IP o
+  salir por un proxy con IP colombiana. No se implementa nada de eso ahora.
 
 ## 3. Suscripciones de webhook
 
@@ -193,10 +209,14 @@ null, listos para reprocesar contra un payload real.
 
 1. **Suscripciones desde el panel de MasterShop** (Configuraciones →
    Herramientas → Webhooks): una por evento, con la URL del receptor. No
-   requiere API Key. **Hecho el receptor; falta pegarlas.**
-2. **API Key** del negocio (MasterShop → Configuraciones → API) → `MS_API_KEY`
-   solo en `.env` del servidor. **Bloqueado: falta la llave.** Se usa para leer
-   un pedido real y para el _pull_ de respaldo.
-3. Implementar el mapeo `mastershop → order.upserted` con el primer payload
-   real y encolar desde el receptor.
-4. Prueba punta a punta con un pedido de prueba y verificación en el panel.
+   requiere API Key. **Hecho el 26-nov-2026**: webhook "Miru" activo con 12
+   eventos sobre la conexión de producción.
+2. **API Key** del negocio (MasterShop → Configuraciones → Herramientas → Api
+   Key) en `MS_API_KEY`. **Hecho, pero inservible desde el VPS por el `403`
+   del edge.** Solo servirá si se habilita la IP o se sale por un proxy
+   colombiano.
+3. Conseguir el primer webhook real: crear un pedido nuevo o mover el estado de
+   uno existente **después** de la suscripción. Los eventos no son retroactivos.
+4. Implementar el mapeo `mastershop → order.upserted` con ese payload y encolar
+   desde el receptor.
+5. Prueba punta a punta con un pedido de prueba y verificación en el panel.
