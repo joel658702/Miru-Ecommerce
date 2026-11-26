@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { connectionToken } from "@miru/shared/hmac";
 
-import { buildServer, type PersistedEvent, type WebhookDeps } from "../src/app.js";
+import { buildServer, redactToken, type PersistedEvent, type WebhookDeps } from "../src/app.js";
 
 const SECRET = "test-secret";
 const TENANT_ID = "11111111-1111-1111-1111-111111111111";
@@ -166,5 +166,15 @@ describe("POST /webhooks/mastershop/:connectionId", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ status: "duplicate" });
+  });
+
+  it("nunca escribe el token en los logs", () => {
+    const token = tokenFor(CONNECTION_ID);
+
+    expect(redactToken(`/webhooks/mastershop/${CONNECTION_ID}?token=${token}`)).toBe(
+      `/webhooks/mastershop/${CONNECTION_ID}?token=***`,
+    );
+    expect(redactToken(`/x?a=1&token=${token}&b=2`)).toBe("/x?a=1&token=***&b=2");
+    expect(redactToken("/sin-token")).toBe("/sin-token");
   });
 });

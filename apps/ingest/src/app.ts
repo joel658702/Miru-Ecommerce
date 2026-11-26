@@ -65,6 +65,14 @@ function headerValue(value: string | string[] | undefined): string | null {
 }
 
 /**
+ * El token de la URL es la única credencial de MasterShop: no puede quedar en
+ * los logs. Se enmascara en el serializer de peticiones de Fastify.
+ */
+export function redactToken(url: string): string {
+  return url.replace(/([?&]token=)[^&]*/gi, "$1***");
+}
+
+/**
  * Servidor de ingesta Miru v1.
  *
  * Contrato de respuesta (ACK):
@@ -72,7 +80,23 @@ function headerValue(value: string | string[] | undefined): string | null {
  *   desconocida · 422 payload fuera de contrato · 503 Redis no disponible.
  */
 export function buildServer(deps: WebhookDeps): FastifyInstance {
-  const app = Fastify({ logger: deps.logger ?? false, bodyLimit: MAX_BODY_BYTES });
+  const app = Fastify({
+    logger: deps.logger
+      ? {
+          serializers: {
+            req(request) {
+              return {
+                method: request.method,
+                url: redactToken(request.url),
+                host: request.headers.host,
+                remoteAddress: request.ip,
+              };
+            },
+          },
+        }
+      : false,
+    bodyLimit: MAX_BODY_BYTES,
+  });
 
   // Límite por IP: protege la ingesta de picos o abuso sin tocar el ACK.
   const limiter = createRateLimiter(deps.rateLimitMax ?? DEFAULT_RATE_LIMIT_MAX, 60_000);
