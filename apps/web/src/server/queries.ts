@@ -2,7 +2,6 @@ import type { OrderStatus, WarrantyStatus } from "@miru/shared";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 import type {
-  ConnectionRecord,
   FinanceSummary,
   KpiSummary,
   OrderRecord,
@@ -14,7 +13,6 @@ import { computeChart, computeFinance, computeShare, computeTotals } from "./agg
 import type { OrderFacts } from "./aggregate";
 import { periodStartIso } from "./period";
 import { classifyRotation } from "./rotation";
-import { buildWebhookUrl } from "./webhook-url";
 
 export interface DataContext {
   /** Cliente con la sesión del operador: todo pasa por RLS. */
@@ -399,87 +397,3 @@ export async function updateWarranty(
   return data === null ? null : mapWarranty(data);
 }
 
-export async function loadConnections(ctx: DataContext): Promise<ConnectionRecord[]> {
-  const { data, error } = await ctx.client
-    .from("connections")
-    .select("id, plataforma, estado, ultimo_evento_at, version_contrato")
-    .order("plataforma", { ascending: true });
-
-  if (error !== null) {
-    throw error;
-  }
-
-  type ConnectionRow = {
-    id: string;
-    plataforma: Plataforma;
-    estado: "activa" | "pausada" | "error";
-    ultimo_evento_at: string | null;
-    version_contrato: string;
-  };
-
-  const rows = (data ?? []) as unknown as ConnectionRow[];
-  const eventosHoy = await countEventsToday(ctx);
-
-  const baseUrl = process.env.NEXT_PUBLIC_INGEST_URL ?? "";
-  const secret = process.env.MIRU_WEBHOOK_HMAC_SECRET ?? "";
-
-  return rows.map((row) => {
-    const endpoint = buildWebhookUrl(row.plataforma, row.id, { baseUrl, secret });
-
-    return {
-      id: row.id,
-      plataforma: row.plataforma,
-      estado: row.estado,
-      ultimoEvento: formatRelative(row.ultimo_evento_at),
-      eventosHoy: eventosHoy.get(row.id) ?? 0,
-      webhookUrl: endpoint.url,
-      hasToken: endpoint.hasToken,
-      versionContrato: row.version_contrato,
-    };
-  });
-}
-
-/**
- * Eventos de hoy por conexión. `webhook_events` no tiene políticas de lectura
- * para operadores, así que el conteo se hace con service_role, limitado a los
- * tenants del usuario. Sin service_role disponible, se devuelve vacío.
- */
-async function countEventsToday(ctx: DataContext): Promise<Map<string, number>> {
-  const counts = new Map<string, number>();
-
-  if (ctx.admin === null) {
-    return counts;
-  }
-
-  const { data: memberships, error: membershipsError } = await ctx.client
-    .from("tenant_members")
-    .select("tenant_id");
-
-  if (membershipsError !== null) {
-    throw membershipsError;
-  }
-
-  const tenantIds = ((memberships ?? []) as { tenant_id: string }[]).map((row) => row.tenant_id);
-  if (tenantIds.length === 0) {
-    return counts;
-  }
-
-  const startOfDay = new Date();
-  startOfDay.setHours(0, 0, 0, 0);
-
-  const { data, error } = await ctx.admin
-    .from("webhook_events")
-    .select("connection_id")
-    .in("tenant_id", tenantIds)
-    .gte("received_at", startOfDay.toISOString());
-
-  if (error !== null) {
-    throw error;
-  }
-
-  for (const row of (data ?? []) as { connection_id: string }[]) {
-    counts.set(row.connection_id, (counts.get(row.connection_id) ?? 0) + 1);
-  }
-
-  return counts;
-}
