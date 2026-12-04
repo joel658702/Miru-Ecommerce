@@ -4,7 +4,6 @@ import { getServerClient } from "@/src/lib/supabase/server";
 import { getAdminClient } from "@/src/server/admin";
 import { isFinancePeriod, periodStartIso } from "@/src/server/period";
 import {
-  loadConnections,
   loadFinance,
   loadKpis,
   loadOrders,
@@ -55,8 +54,6 @@ export async function GET(
         const period = isFinancePeriod(requested) ? requested : "mes";
         return NextResponse.json(await loadFinance(ctx, periodStartIso(period)));
       }
-      case "connections":
-        return NextResponse.json(await loadConnections(ctx));
       default:
         return NextResponse.json({ error: "not_found" }, { status: 404 });
     }

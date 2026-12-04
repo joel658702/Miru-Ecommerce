@@ -1,15 +1,9 @@
 import Fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { miruEventV1Schema } from "@miru/shared";
-import { isTimestampFresh, verifyConnectionToken, verifySignature } from "@miru/shared/hmac";
-
-import { buildMasterShopEvent, parseEnvelope } from "./mastershop.js";
+import { isTimestampFresh, verifySignature } from "@miru/shared/hmac";
 import { createRateLimiter } from "./rate-limit.js";
 
-/**
- * Cabeceras del transporte Miru v1 (documentadas en
- * docs/integraciones/MIRU_V1_TRANSPORTE.md). No son cabeceras de Dropi,
- * MasterShop ni Effi: esas APIs nativas siguen sin documentación (D-11).
- */
+/** Cabeceras del transporte Miru v1 (firma HMAC + marca de tiempo). */
 export const SIGNATURE_HEADER = "x-miru-signature";
 export const TIMESTAMP_HEADER = "x-miru-timestamp";
 
@@ -34,14 +28,6 @@ export interface WebhookDeps {
   rateLimitMax?: number;
   findConnection: (connectionId: string) => Promise<{ id: string; tenantId: string } | null>;
   /**
-   * Conexión de MasterShop activa. Separada de `findConnection` porque esa
-   * ruta no valida firma: solo debe resolver conexiones de la plataforma que
-   * usa token en la URL.
-   */
-  findMasterShopConnection?: (
-    connectionId: string,
-  ) => Promise<{ id: string; tenantId: string } | null>;
-  /**
    * Persiste el evento crudo ANTES de procesar (D-07). Devuelve `duplicate`
    * cuando ya existía por `(connection_id, external_event_id)`.
    */
@@ -65,14 +51,6 @@ function headerValue(value: string | string[] | undefined): string | null {
 }
 
 /**
- * El token de la URL es la única credencial de MasterShop: no puede quedar en
- * los logs. Se enmascara en el serializer de peticiones de Fastify.
- */
-export function redactToken(url: string): string {
-  return url.replace(/([?&]token=)[^&]*/gi, "$1***");
-}
-
-/**
  * Servidor de ingesta Miru v1.
  *
  * Contrato de respuesta (ACK):
@@ -87,7 +65,7 @@ export function buildServer(deps: WebhookDeps): FastifyInstance {
             req(request) {
               return {
                 method: request.method,
-                url: redactToken(request.url),
+                url: request.url,
                 host: request.headers.host,
                 remoteAddress: request.ip,
               };
@@ -207,69 +185,6 @@ export function buildServer(deps: WebhookDeps): FastifyInstance {
       return reply.code(200).send({
         status: stored.status === "stored" ? "accepted" : "duplicate",
         event_id: event.event_id,
-      });
-    },
-  );
-
-  /**
-   * Receptor de MasterShop. Su notificación no trae firma HMAC: la única
-   * prueba de origen es el token de la URL, derivado del secreto del servidor
-   * y del `connection_id`.
-   *
-   * El evento se guarda CRUDO y no se encola todavía: el mapeo al modelo de
-   * pedidos se implementa contra un payload real (su forma completa no está
-   * documentada). Queda con `processed_at` en null, listo para reprocesar.
-   */
-  app.post<{ Params: { connectionId: string }; Querystring: { token?: string } }>(
-    "/webhooks/mastershop/:connectionId",
-    async (request, reply) => {
-      const connectionId = request.params.connectionId;
-      if (!UUID_PATTERN.test(connectionId)) {
-        return reply.code(404).send({ error: "unknown_connection" });
-      }
-
-      if (!verifyConnectionToken(connectionId, deps.secret, request.query.token)) {
-        return reply.code(401).send({ error: "invalid_token" });
-      }
-
-      const raw = request.body;
-      if (!Buffer.isBuffer(raw)) {
-        return reply.code(400).send({ error: "invalid_body" });
-      }
-
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw.toString("utf8"));
-      } catch {
-        return reply.code(400).send({ error: "invalid_json" });
-      }
-
-      const envelope = parseEnvelope(parsed);
-      if (!envelope.ok) {
-        return reply.code(422).send({ error: "invalid_payload", reason: envelope.reason });
-      }
-
-      const findMasterShop = deps.findMasterShopConnection;
-      if (findMasterShop === undefined) {
-        request.log.error("Receptor MasterShop sin la dependencia findMasterShopConnection");
-        return reply.code(503).send({ error: "not_configured" });
-      }
-
-      const connection = await findMasterShop(connectionId);
-      if (connection === null) {
-        return reply.code(404).send({ error: "unknown_connection" });
-      }
-
-      const event = buildMasterShopEvent(envelope.envelope, raw, {
-        connectionId: connection.id,
-        tenantId: connection.tenantId,
-        now: deps.now === undefined ? undefined : new Date(deps.now() * 1000),
-      });
-
-      const stored = await deps.storeEvent({ ...event, payload: parsed });
-
-      return reply.code(200).send({
-        status: stored.status === "stored" ? "accepted" : "duplicate",
       });
     },
   );
