@@ -169,8 +169,20 @@ export default async function CatalogoPage() {
                   return (
                     <tr key={p.id} className="border-t border-[var(--color-border-subtle)]">
                       <td className="px-4 py-3">
-                        <div className="font-medium text-[var(--color-neutral-900)]">{p.name}</div>
-                        <div className="text-xs text-[var(--color-neutral-500)]">{p.slug}</div>
+                        <Link
+                          href={`/catalogo/${p.slug}`}
+                          className="font-medium text-[var(--color-neutral-900)] hover:underline"
+                        >
+                          {p.name}
+                        </Link>
+                        <div className="flex items-center gap-2 text-xs text-[var(--color-neutral-500)]">
+                          <span>{p.slug}</span>
+                          {!p.active && (
+                            <span className="rounded border border-[var(--color-danger-border)] bg-[var(--color-danger-bg)] px-1.5 py-0.5 text-[var(--color-danger-text)]">
+                              oculto
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-[var(--color-neutral-700)]">{p.category}</td>
                       <td className="px-4 py-3">
