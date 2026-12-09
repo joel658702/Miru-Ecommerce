@@ -6,15 +6,27 @@ export const metadata: Metadata = {
   title: "Miru-Ecommerce",
   description:
     "Plataforma centralizada de pedidos, garantías, transportadoras y finanzas para dropshipping.",
+  manifest: "/manifest.webmanifest",
+  applicationName: "Miru-Ecommerce",
+  appleWebApp: {
+    capable: true,
+    title: "Miru",
+    statusBarStyle: "black-translucent",
+  },
+  formatDetection: { telephone: false },
   icons: {
-    icon: "/brand/logo-mark.svg",
+    icon: [
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
+      { url: "/brand/logo-mark.svg", type: "image/svg+xml" },
+    ],
     shortcut: "/brand/logo-mark.svg",
-    apple: "/brand/logo-mark.svg",
+    apple: "/icons/apple-touch-icon.png",
   },
   openGraph: {
-    title: "Miru-Ecommerce — Panel Centralizado de Dropshipping",
+    title: "Miru-Ecommerce — Panel Centralizado",
     description:
-      "Plataforma centralizada de pedidos, garantías, transportadoras y finanzas para dropshipping (Dropi, MasterShop, Effi).",
+      "Catálogo, pedidos, garantías y métricas de todas las tiendas en un solo panel.",
     type: "website",
     locale: "es_CO",
   },
