@@ -10,3 +10,9 @@ allowBuilds:
   # msgpackr usa su implementación JS: se deniega explícitamente para que pnpm
   # no lo reporte como build ignorado.
   msgpackr-extract: false
+
+# cross-spawn <7.1.1 tenia 2 high y 1 critica (inyeccion de comandos
+# en Windows) via @modelcontextprotocol/sdk. Fijado para que el CI no
+# vuelva a bajarlo al resolver.
+overrides:
+  cross-spawn: ^7.1.1
