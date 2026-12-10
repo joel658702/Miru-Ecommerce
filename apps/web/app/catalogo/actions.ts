@@ -214,3 +214,67 @@ export async function eliminarProducto(slug: string): Promise<ResultadoAccion> {
     return fallo(error);
   }
 }
+
+// ---------------------------------------------------------------------------
+// Imágenes
+// ---------------------------------------------------------------------------
+
+const BUCKET = "product-images";
+const TIPOS = new Set(["image/jpeg", "image/png", "image/webp", "image/avif"]);
+const MAX_BYTES = 5 * 1024 * 1024;
+
+export type ResultadoSubida =
+  | { ok: true; urls: string[] }
+  | { ok: false; error: string };
+
+/**
+ * Sube una o varias imágenes al Storage del proyecto y devuelve sus URLs
+ * públicas, listas para pegarse en el campo de imágenes del producto.
+ *
+ * Se sube con la clave de servicio desde el servidor: el navegador nunca ve
+ * credenciales y el tamaño/tipo se valida aquí, no en el cliente.
+ */
+export async function subirImagenes(formData: FormData): Promise<ResultadoSubida> {
+  try {
+    await exigirSesion();
+    const admin = getAdminClient();
+    if (admin === null) return { ok: false, error: "supabase_no_configurado" };
+
+    const slug = String(formData.get("slug") ?? "").trim();
+    if (!SLUG_RE.test(slug)) return { ok: false, error: "slug invalido" };
+
+    const archivos = formData.getAll("archivos").filter((f): f is File => f instanceof File);
+    if (archivos.length === 0) return { ok: false, error: "no se recibio ninguna imagen" };
+    if (archivos.length > 6) return { ok: false, error: "maximo 6 imagenes por vez" };
+
+    const urls: string[] = [];
+
+    for (const archivo of archivos) {
+      if (!TIPOS.has(archivo.type)) {
+        return { ok: false, error: `${archivo.name}: formato no permitido (usa JPG, PNG, WEBP o AVIF)` };
+      }
+      if (archivo.size > MAX_BYTES) {
+        return { ok: false, error: `${archivo.name}: supera los 5 MB` };
+      }
+
+      const extension = archivo.type === "image/jpeg" ? "jpg" : archivo.type.split("/")[1];
+      const nombre = `${slug}/${crypto.randomUUID()}.${extension}`;
+      const bytes = new Uint8Array(await archivo.arrayBuffer());
+
+      const { error } = await admin.storage
+        .from(BUCKET)
+        .upload(nombre, bytes, { contentType: archivo.type, upsert: false, cacheControl: "31536000" });
+
+      if (error !== null) return { ok: false, error: error.message };
+
+      const { data } = admin.storage.from(BUCKET).getPublicUrl(nombre);
+      urls.push(data.publicUrl);
+    }
+
+    revalidatePath(`/catalogo/${slug}`);
+    return { ok: true, urls };
+  } catch (error) {
+    const mensaje = error instanceof Error ? error.message : "error_desconocido";
+    return { ok: false, error: mensaje };
+  }
+}

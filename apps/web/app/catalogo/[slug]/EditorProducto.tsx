@@ -9,6 +9,7 @@ import {
   guardarProducto,
   type ResultadoAccion,
 } from "../actions";
+import { SubidorImagenes } from "./SubidorImagenes";
 
 interface Variante {
   sku: string;
@@ -69,7 +70,19 @@ export function EditorProducto({ producto }: { producto: ProductoEditable }): Re
   const [estadoBorrar, setEstadoBorrar] = useState<ResultadoAccion | null>(null);
   const [pendiente, startTransition] = useTransition();
 
-  const imagenesTexto = producto.images.map((i) => i.src).join("\n");
+  const [imagenes, setImagenes] = useState<string>(
+    producto.images.map((i) => i.src).join("\n"),
+  );
+
+  const agregarImagenes = (urls: string[]): void => {
+    setImagenes((prev) => {
+      const actuales = prev.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const nuevas = urls.filter((u) => !actuales.includes(u));
+      return [...actuales, ...nuevas].join("\n");
+    });
+  };
+
+  const listaPrevia = imagenes.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
   const alternarActivo = (): void => {
     startTransition(async () => {
@@ -181,10 +194,46 @@ export function EditorProducto({ producto }: { producto: ProductoEditable }): Re
           <textarea name="description" defaultValue={producto.description} rows={4} className={campo} />
         </label>
 
-        <label className="block text-sm">
-          <span className="font-medium">Imágenes (una URL por línea)</span>
-          <textarea name="images" defaultValue={imagenesTexto} rows={3} className={campo} placeholder="/images/products/... " />
-        </label>
+        <div className="block text-sm">
+          <span className="font-medium">Imágenes</span>
+          <SubidorImagenes slug={producto.slug} onSubidas={agregarImagenes} />
+
+          {listaPrevia.length > 0 && (
+            <ul className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {listaPrevia.map((src) => (
+                <li key={src} className="relative overflow-hidden rounded border border-[var(--color-border-subtle)]">
+                  <img src={src} alt="" className="h-24 w-full object-cover" />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setImagenes((prev) =>
+                        prev.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "" && l !== src).join("\n"),
+                      )
+                    }
+                    className="absolute right-1 top-1 rounded bg-black/70 px-1.5 py-0.5 text-xs text-white"
+                    aria-label={`Quitar ${src}`}
+                  >
+                    ✕
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <label className="mt-3 block">
+            <span className="text-xs text-[var(--color-neutral-500)]">
+              O pega URLs directamente (una por línea)
+            </span>
+            <textarea
+              name="images"
+              value={imagenes}
+              onChange={(e) => setImagenes(e.target.value)}
+              rows={3}
+              className={campo}
+              placeholder="https://…/foto.jpg"
+            />
+          </label>
+        </div>
 
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" name="active" defaultChecked={producto.active} className="h-4 w-4" />
