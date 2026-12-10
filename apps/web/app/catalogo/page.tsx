@@ -119,12 +119,20 @@ export default async function CatalogoPage() {
               que ve Rumi y las próximas tiendas.
             </p>
           </div>
-          <Link
+          <div className="flex flex-wrap gap-2">
+            <Link
+              href="/catalogo/importar"
+              className="rounded-md bg-[var(--color-accent-emerald)] px-3 py-2 text-sm font-semibold text-white hover:opacity-90"
+            >
+              Importar PDF de bodega
+            </Link>
+            <Link
             href="/catalogo/liquidaciones"
             className="rounded-md border border-[var(--color-border-interactive)] px-3 py-2 text-sm font-medium hover:bg-[var(--color-neutral-100)]"
           >
             Ver liquidaciones
           </Link>
+          </div>
         </header>
 
         <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
