@@ -74,7 +74,7 @@ export async function aplicarImportacion(payload: PayloadImportacion): Promise<R
             : null,
       }));
 
-    const { data, error } = await admin.rpc("aplicar_importacion", {
+    const { data, error } = await admin.schema("catalog").rpc("aplicar_importacion", {
       p_payload: {
         channel_slug: "rumi",
         archivo: payload.archivo.slice(0, 200),
