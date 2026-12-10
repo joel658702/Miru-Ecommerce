@@ -6,19 +6,31 @@ import Link from "next/link";
 import { cambiarEstadoVendedor, type ResultadoVendedor } from "./actions";
 import type { Asesor, Metricas } from "./tipos";
 
+/**
+ * Formateo de pesos en el cliente.
+ *
+ * Una función no se puede pasar de un server component a un client component:
+ * Next no puede serializarla y el render falla con "Functions cannot be passed
+ * directly to Client Components". Se define aquí y se usa aquí.
+ */
+const pesos = (c: number): string =>
+  new Intl.NumberFormat("es-CO", {
+    style: "currency",
+    currency: "COP",
+    maximumFractionDigits: 0,
+  }).format(Math.round(c / 100));
+
 /** Una fila de la tabla: datos, métricas, estado y enlace compartible. */
 export function FilaVendedor({
   asesor,
   metricas,
   url,
   qrDataUrl,
-  pesos,
 }: {
   asesor: Asesor;
   metricas: Metricas;
   url: string;
   qrDataUrl: string;
-  pesos: (c: number) => string;
 }): React.JSX.Element {
   const [pendiente, startTransition] = useTransition();
   const [resultado, setResultado] = useState<ResultadoVendedor | null>(null);

@@ -170,7 +170,6 @@ export default async function VendedoresPage() {
                   }
                   url={`${base}/?a=${encodeURIComponent(a.code)}`}
                   qrDataUrl={qr.get(a.id) ?? ""}
-                  pesos={pesos}
                 />
               ))}
             </tbody>
