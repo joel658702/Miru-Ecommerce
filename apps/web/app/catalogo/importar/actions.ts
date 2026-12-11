@@ -5,25 +5,18 @@ import { revalidatePath } from "next/cache";
 import { getAdminClient } from "@/src/server/admin";
 import { getServerClient } from "@/src/lib/supabase/server";
 
-export type ResultadoImportacion =
+export type ResultadoCarga =
   | { ok: true; resumen: string; detalle: Record<string, number> }
   | { ok: false; error: string };
 
-interface FilaPayload {
-  accion: "actualizar" | "crear" | "reactivar" | "ignorar";
-  slug?: string;
-  nombre?: string;
-  marca?: string;
-  presentacion?: string;
-  costo_cents?: number | null;
-}
-
-interface PayloadImportacion {
-  archivo: string;
-  multiplicador: number;
-  stockDefecto: number;
-  desactivarAusentes: boolean;
-  filas: FilaPayload[];
+export interface FilaCarga {
+  codigo: string;
+  marca: string;
+  nombre: string;
+  presentacion: string;
+  costoCentavos: number | null;
+  cantidad: number;
+  activo: boolean;
 }
 
 async function exigirSesion(): Promise<void> {
@@ -34,54 +27,59 @@ async function exigirSesion(): Promise<void> {
 }
 
 /**
- * Aplica la importación ya revisada por el dueño.
+ * Aplica el inventario del CSV.
  *
- * El navegador hace el parseo y el emparejamiento; aquí solo se valida y se
- * envía a la función `catalog.aplicar_importacion`, que corre en una sola
- * transacción: si algo falla, no queda nada a medias.
+ * La función de la base corre en una sola transacción: crea los códigos nuevos,
+ * actualiza los existentes y desactiva (sin borrar) los que no vinieron.
  */
-export async function aplicarImportacion(payload: PayloadImportacion): Promise<ResultadoImportacion> {
+export async function aplicarCarga(
+  filas: FilaCarga[],
+  multiplicador: number,
+  desactivarAusentes: boolean,
+  archivo: string,
+): Promise<ResultadoCarga> {
   try {
     await exigirSesion();
     const admin = getAdminClient();
     if (admin === null) return { ok: false, error: "supabase_no_configurado" };
 
-    if (!Array.isArray(payload.filas) || payload.filas.length === 0) {
-      return { ok: false, error: "No hay filas para aplicar" };
+    if (!Array.isArray(filas) || filas.length === 0) {
+      return { ok: false, error: "El archivo no tiene filas con código" };
     }
 
-    const multiplicador = Number(payload.multiplicador);
-    if (!Number.isFinite(multiplicador) || multiplicador <= 0 || multiplicador > 20) {
+    const mult = Number(multiplicador);
+    if (!Number.isFinite(mult) || mult <= 0 || mult > 20) {
       return { ok: false, error: "Multiplicador inválido (1 a 20)" };
     }
 
-    const stock = Number(payload.stockDefecto);
-    if (!Number.isInteger(stock) || stock < 0 || stock > 10000) {
-      return { ok: false, error: "Stock por defecto inválido" };
-    }
-
-    const filas = payload.filas
-      .filter((f) => ["actualizar", "crear", "reactivar", "ignorar"].includes(f.accion))
+    const limpias = filas
+      .filter((f) => typeof f.codigo === "string" && f.codigo.trim().length >= 3)
       .map((f) => ({
-        accion: f.accion,
-        slug: typeof f.slug === "string" ? f.slug.slice(0, 120) : undefined,
-        nombre: typeof f.nombre === "string" ? f.nombre.slice(0, 160) : undefined,
-        marca: typeof f.marca === "string" ? f.marca.slice(0, 80) : undefined,
-        presentacion: typeof f.presentacion === "string" ? f.presentacion.slice(0, 40) : undefined,
+        codigo: f.codigo.trim().slice(0, 60),
+        marca: (f.marca ?? "").trim().slice(0, 80),
+        nombre: (f.nombre ?? "").trim().slice(0, 160),
+        presentacion: (f.presentacion ?? "").trim().slice(0, 40) || "100 ml",
         costo_cents:
-          typeof f.costo_cents === "number" && Number.isFinite(f.costo_cents) && f.costo_cents >= 0
-            ? Math.round(f.costo_cents)
+          typeof f.costoCentavos === "number" &&
+          Number.isFinite(f.costoCentavos) &&
+          f.costoCentavos >= 0
+            ? Math.round(f.costoCentavos)
             : null,
+        cantidad: Number.isInteger(f.cantidad) && f.cantidad >= 0 ? Math.min(f.cantidad, 100000) : 0,
+        activo: f.activo !== false,
       }));
 
-    const { data, error } = await admin.schema("catalog").rpc("aplicar_importacion", {
+    if (limpias.length === 0) {
+      return { ok: false, error: "Ninguna fila tiene un código válido" };
+    }
+
+    const { data, error } = await admin.schema("catalog").rpc("aplicar_inventario", {
       p_payload: {
         channel_slug: "rumi",
-        archivo: payload.archivo.slice(0, 200),
-        multiplicador,
-        stock_defecto: stock,
-        desactivar_ausentes: payload.desactivarAusentes,
-        filas,
+        archivo: (archivo ?? "").slice(0, 200),
+        multiplicador: mult,
+        desactivar_ausentes: desactivarAusentes,
+        filas: limpias,
       },
     });
 
@@ -92,11 +90,11 @@ export async function aplicarImportacion(payload: PayloadImportacion): Promise<R
       actualizadas?: number;
       reactivadas?: number;
       desactivadas?: number;
+      ignoradas?: number;
     };
 
     revalidatePath("/catalogo");
     revalidatePath("/catalogo/liquidaciones");
-    revalidatePath("/");
 
     return {
       ok: true,
@@ -106,6 +104,7 @@ export async function aplicarImportacion(payload: PayloadImportacion): Promise<R
         actualizadas: r.actualizadas ?? 0,
         reactivadas: r.reactivadas ?? 0,
         desactivadas: r.desactivadas ?? 0,
+        ignoradas: r.ignoradas ?? 0,
       },
     };
   } catch (error) {
