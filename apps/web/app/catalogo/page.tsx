@@ -124,7 +124,7 @@ export default async function CatalogoPage() {
               href="/catalogo/importar"
               className="rounded-md bg-[var(--color-accent-emerald)] px-3 py-2 text-sm font-semibold text-white hover:opacity-90"
             >
-              Importar PDF de bodega
+              Cargar inventario (CSV)
             </Link>
             <Link
             href="/catalogo/liquidaciones"

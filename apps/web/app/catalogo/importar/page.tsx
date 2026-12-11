@@ -4,17 +4,23 @@ import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
 import { getAdminClient } from "@/src/server/admin";
 
-import { Importador } from "./Importador";
+import { CargadorCsv } from "./CargadorCsv";
 
 /**
- * Importación del catálogo de bodega.
+ * Carga masiva del inventario.
  *
- * El PDF se procesa en el navegador (no se sube a ningún servidor): se extrae
- * cada página, se compara con los productos existentes y se muestra el diff.
- * Nada se aplica hasta que el dueño revisa y confirma.
+ * El archivo CSV es la FOTO COMPLETA: lo que aparece se crea o actualiza, y lo
+ * que no aparece se desactiva (sin borrarse, conservando sus imágenes).
  */
 
 export const dynamic = "force-dynamic";
+
+interface FilaVariante {
+  sku: string;
+  label: string;
+  active: boolean;
+  products: { name: string; active: boolean } | null;
+}
 
 export default async function ImportarPage() {
   const admin = getAdminClient();
@@ -29,11 +35,17 @@ export default async function ImportarPage() {
 
   const { data } = await admin
     .schema("catalog")
-    .from("products")
-    .select("slug,name,active")
-    .order("name");
+    .from("variants")
+    .select("sku,label,active,products(name,active)")
+    .order("sku");
 
-  const productos = (data ?? []) as Array<{ slug: string; name: string; active: boolean }>;
+  const filas = (data ?? []) as unknown as FilaVariante[];
+
+  const existentes = filas.map((f) => ({
+    sku: f.sku,
+    nombre: `${f.products?.name ?? f.sku} · ${f.label}`,
+    activo: f.active && (f.products?.active ?? false),
+  }));
 
   return (
     <AppShell>
@@ -43,21 +55,33 @@ export default async function ImportarPage() {
             ← Volver al catálogo
           </Link>
           <h1 className="mt-1 text-xl font-semibold text-[var(--color-neutral-900)]">
-            Importar catálogo de bodega
+            Cargar inventario
           </h1>
           <p className="mt-1 text-sm text-[var(--color-neutral-500)]">
-            Sube el PDF del proveedor. Se comparará con los {productos.length} productos actuales:
-            los nuevos se crean, los que cambian se actualizan y los que ya no aparecen se
-            desactivan sin borrarse.
+            Sube el CSV con la foto completa de tu inventario. Se comparará con los{" "}
+            {existentes.length} productos actuales: los códigos nuevos se crean, los que cambian
+            se actualizan y los que no aparecen se desactivan sin borrarse.
           </p>
         </header>
 
-        <Importador productos={productos} />
+        <CargadorCsv existentes={existentes} />
 
-        <p className="text-xs text-[var(--color-neutral-500)]">
-          Nada se aplica hasta que pulses «Aplicar importación». Las imágenes se conservan
-          siempre: el proceso solo toca costo, precio, stock y visibilidad.
-        </p>
+        <section className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-neutral-100)] p-4 text-xs text-[var(--color-neutral-600)]">
+          <p className="font-semibold text-[var(--color-neutral-800)]">Formato del archivo</p>
+          <p className="mt-1">
+            CSV con cabecera. El orden de las columnas no importa; los nombres sí:
+          </p>
+          <pre className="mt-2 overflow-x-auto rounded bg-white p-3 text-[11px] leading-relaxed">
+{`codigo,marca,nombre,presentacion,costo,cantidad,activo
+RM-P003-ODYSSEY,Armaf,Odyssey Aoud,100 ml,42000,5,si`}
+          </pre>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            <li><strong>codigo</strong> es la clave: no cambia aunque renombres el producto.</li>
+            <li><strong>costo</strong> en pesos, sin puntos: <code>42000</code>. El precio de venta se calcula con el multiplicador.</li>
+            <li><strong>activo</strong> acepta <code>si</code> / <code>no</code>. Si se omite, se toma como activo.</li>
+            <li>Lo que <strong>no</strong> esté en el archivo queda desactivado (no se borra).</li>
+          </ul>
+        </section>
       </div>
     </AppShell>
   );
